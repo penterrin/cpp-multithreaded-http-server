@@ -49,7 +49,7 @@ namespace argb
         return nullptr;
     }
 
-    // --- NUESTRO HILO RECEPCIONISTA ---
+    // Connection thread: accepts new clients and closes idle connections.
     void HttpServer::connection_management_loop()
     {
         while (running)
@@ -60,7 +60,7 @@ namespace argb
         }
     }
 
-    // --- NUESTRO HILO CAMARERO ---
+    // Data thread: reads requests and writes responses on non-blocking sockets.
     void HttpServer::data_transfer_loop()
     {
         while (running)
@@ -70,7 +70,7 @@ namespace argb
         }
     }
 
-    // --- NUESTRO HILO PRINCIPAL ---
+    // Main thread: starts the worker threads and dispatches request handlers to the thread pool.
     void HttpServer::run(const Address& address, const Port& port)
     {
         listener.listen(address, port);
@@ -103,7 +103,7 @@ namespace argb
                 context.socket = std::move(*new_socket);
                 context.socket.set_blocking(false);
 
-                // --- NUESTRO CANDADO ---
+                // Guard shared connection state.
                 std::lock_guard<std::mutex> lock(connections_mutex);
                 connections.emplace(socket_handle, std::move(context));
             }
@@ -116,7 +116,7 @@ namespace argb
 
     void HttpServer::transfer_data()
     {
-        // --- NUESTRO CANDADO ---
+        // Guard shared connection state.
         std::lock_guard<std::mutex> lock(connections_mutex);
 
         for (auto& [socket_handle, context] : connections)
@@ -224,7 +224,7 @@ namespace argb
 
     void HttpServer::run_handlers()
     {
-        // --- NUESTRO CANDADO ---
+        // Guard shared connection state.
         std::lock_guard<std::mutex> lock(connections_mutex);
 
         for (auto& [socket_handle, context] : connections)
@@ -233,7 +233,7 @@ namespace argb
             {
                 if (context.handler)
                 {
-                    // --- NUESTRO THREAD POOL EN ACCIÓN ---
+                    // Run the handler in the thread pool and poll its future without blocking.
                     if (!context.handler_future.valid())
                     {
                         context.handler_future = thread_pool.enqueue([&context]() {
@@ -255,7 +255,7 @@ namespace argb
 
     void HttpServer::close_inactive_connections()
     {
-        // --- NUESTRO CANDADO ---
+        // Guard shared connection state.
         std::lock_guard<std::mutex> lock(connections_mutex);
 
         const auto current_time = now();
@@ -270,7 +270,7 @@ namespace argb
             }
             else if (current_time - context.last_activity > connection_timeout)
             {
-                // ¡TRUCO SENIOR! Solo lo echamos por timeout si NO está en el ThreadPool
+                // Never time out a connection whose handler is still running in the pool (avoids use-after-free).
                 if (context.state != ConnectionContext::RUNNING_HANDLER)
                 {
                     cout << "Closing connection " << connection->first << " due to timeout." << endl;
@@ -278,7 +278,6 @@ namespace argb
                 }
             }
 
-            // ... (el resto sigue igual)
             if (close)
             {
                 context.socket.close();
