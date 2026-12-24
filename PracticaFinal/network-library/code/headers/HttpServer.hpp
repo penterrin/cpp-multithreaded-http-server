@@ -129,7 +129,7 @@ namespace argb
         void run_handlers();
         void close_inactive_connections();
 
-        // --- NUESTROS BUCLES DE HILOS ---
+        // Worker thread loops
         void connection_management_loop();
         void data_transfer_loop();
     };
